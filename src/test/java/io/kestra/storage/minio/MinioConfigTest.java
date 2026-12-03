@@ -49,4 +49,23 @@ class MinioConfigTest {
         config.put("foo", "bar"); // unknown
         Assertions.assertDoesNotThrow(() -> JacksonMapper.toMap(config, MinioStorage.class));
     }
+
+    @Test
+    void shouldDeserializeProxyConfiguration() {
+        HashMap<String, Object> config = new HashMap<>(DEFAULT_CONFIG);
+        config.put("proxyConfiguration", Map.of(
+            "type", "HTTP",
+            "address", "proxy.example.com",
+            "port", 3128,
+            "username", "user",
+            "password", "pass"
+        ));
+        MinioStorage storage = JacksonMapper.toMap(config, MinioStorage.class);
+        var proxy = storage.getProxyConfiguration();
+        Assertions.assertEquals(java.net.Proxy.Type.HTTP, proxy.getType());
+        Assertions.assertEquals("proxy.example.com", proxy.getAddress());
+        Assertions.assertEquals(3128, proxy.getPort());
+        Assertions.assertEquals("user", proxy.getUsername());
+        Assertions.assertEquals("pass", proxy.getPassword());
+    }
 }

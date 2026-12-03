@@ -34,6 +34,7 @@ import io.minio.messages.DeleteRequest;
 import io.minio.messages.DeleteResult;
 import io.minio.messages.Item;
 import io.swagger.v3.oas.annotations.Hidden;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.annotation.Nullable;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -64,6 +65,26 @@ public class MinioStorage implements StorageInterface, MinioConfig {
     private boolean secure;
     private String bucket;
     private boolean vhost;
+    @Schema(
+        title = "Proxy used to reach the S3 endpoint.",
+        description = """
+            Also applied to the credential calls (such as STS) made when no `accessKey`/`secretKey` is set.
+            Instance metadata endpoints (EC2 IMDS, ECS/EKS container credentials) always stay direct.
+            Takes precedence over the JVM `http(s).proxyHost` system properties.""",
+        example = """
+            kestra:
+              storage:
+                type: minio
+                minio:
+                  endpoint: s3.example.com
+                  bucket: kestra
+                  proxyConfiguration:
+                    type: HTTP
+                    address: proxy.example.com
+                    port: 3128
+                    username: proxy-user
+                    password: ${PROXY_PASSWORD}"""
+    )
     private ProxyConfiguration proxyConfiguration;
     @Builder.Default
     private BytesSize partSize = new BytesSize(1024 * 1024 * 5);

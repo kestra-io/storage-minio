@@ -1,10 +1,18 @@
 package io.kestra.storage.minio;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
@@ -25,7 +33,9 @@ import io.minio.credentials.IamAwsProvider;
 import io.minio.credentials.MinioEnvironmentProvider;
 import io.minio.credentials.Provider;
 import io.minio.credentials.StaticProvider;
+import okhttp3.Authenticator;
 import okhttp3.ConnectionPool;
+import okhttp3.Credentials;
 import okhttp3.OkHttpClient;
 
 public class MinioClientFactory {
@@ -68,14 +78,8 @@ public class MinioClientFactory {
             );
             builder.proxy(proxy);
 
-            if (proxyConf.getUsername() != null && proxyConf.getPassword() != null) {
-                builder.proxyAuthenticator((route, response) ->
-                {
-                    String credential = okhttp3.Credentials.basic(proxyConf.getUsername(), proxyConf.getPassword());
-                    return response.request().newBuilder()
-                        .header("Proxy-Authorization", credential)
-                        .build();
-                });
+            if (proxyConf.getType() == Proxy.Type.HTTP && hasCredentials(proxyConf)) {
+                builder.proxyAuthenticator(proxyAuthenticator(proxyConf.getUsername(), proxyConf.getPassword()));
             }
         }
 
@@ -98,6 +102,86 @@ public class MinioClientFactory {
         return builder.build();
     }
 
+    private static boolean hasCredentials(ProxyConfiguration proxyConf) {
+        return proxyConf.getUsername() != null && proxyConf.getPassword() != null;
+    }
+
+    /**
+     * Returns null when the request already carried credentials so a rejected login fails at once.
+     * It must not filter on the challenge scheme: OkHttp calls it preemptively for HTTPS tunnels
+     * with a synthetic "OkHttp-Preemptive" 407.
+     */
+    static Authenticator proxyAuthenticator(String username, String password) {
+        return (route, response) -> {
+            if (response.request().header("Proxy-Authorization") != null) {
+                return null;
+            }
+            return response.request().newBuilder()
+                .header("Proxy-Authorization", Credentials.basic(username, password))
+                .build();
+        };
+    }
+
+    /**
+     * Sends STS calls through the configured proxy while keeping link-local metadata endpoints
+     * (EC2 IMDS, ECS/EKS container credentials) direct, since a corporate proxy cannot reach them.
+     */
+    static OkHttpClient iamHttpClient(MinioConfig config, OkHttpClient base) {
+        var proxyConf = config.getProxyConfiguration();
+        var proxy = new Proxy(proxyConf.getType(), new InetSocketAddress(proxyConf.getAddress(), proxyConf.getPort()));
+        return base.newBuilder()
+            .proxy(null)
+            .proxySelector(iamProxySelector(proxy))
+            .build();
+    }
+
+    private static final Set<InetAddress> METADATA_ADDRESSES = Set.of(
+        literal("169.254.169.254"),
+        literal("169.254.170.2"),
+        literal("169.254.170.23"),
+        literal("fd00:ec2::254"),
+        literal("fd00:ec2::23")
+    );
+
+    private static InetAddress literal(String address) {
+        try {
+            return InetAddress.getByName(address);
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static ProxySelector iamProxySelector(Proxy proxy) {
+        return new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return List.of(isDirectHost(uri.getHost()) ? Proxy.NO_PROXY : proxy);
+            }
+
+            @Override
+            public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+                // nothing to do: OkHttp surfaces the failure itself
+            }
+        };
+    }
+
+    private static boolean isDirectHost(String host) {
+        if (host == null || host.equalsIgnoreCase("localhost")) {
+            return true;
+        }
+        var bare = host.startsWith("[") ? host.substring(1, host.length() - 1) : host;
+        var isIpLiteral = bare.contains(":") || bare.chars().allMatch(c -> c == '.' || Character.isDigit(c));
+        if (!isIpLiteral) {
+            return false;
+        }
+        try {
+            var address = InetAddress.getByName(bare);
+            return address.isLoopbackAddress() || address.isLinkLocalAddress() || METADATA_ADDRESSES.contains(address);
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
     @NotNull
     public static Provider getCredentialProvider(final MinioConfig config) {
         Provider provider;
@@ -105,11 +189,13 @@ public class MinioClientFactory {
             provider = new StaticProvider(config.getAccessKey(), config.getSecretKey(), null);
         } else {
             // Otherwise, by default configure the credential chains.
+            var proxyConf = config.getProxyConfiguration();
+            var useProxy = proxyConf != null && proxyConf.getType() != Proxy.Type.DIRECT;
             provider = new ChainedProvider(
                 new AwsEnvironmentProvider(),
                 new MinioEnvironmentProvider(),
                 new AwsConfigProvider(null, null),
-                new IamAwsProvider(null, null)
+                new IamAwsProvider(null, useProxy ? iamHttpClient(config, createHttpClient(config)) : null)
             );
         }
         return provider;
