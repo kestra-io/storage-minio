@@ -68,7 +68,7 @@ public class MinioClientFactory {
         }
     }
 
-    private static OkHttpClient createHttpClient(MinioConfig config) {
+    static OkHttpClient createHttpClient(MinioConfig config) {
         OkHttpClient.Builder builder = new OkHttpClient.Builder();
         ProxyConfiguration proxyConf = config.getProxyConfiguration();
         if (proxyConf != null && proxyConf.getType() != Proxy.Type.DIRECT) {
@@ -123,8 +123,9 @@ public class MinioClientFactory {
     }
 
     /**
-     * Sends STS calls through the configured proxy while keeping link-local metadata endpoints
-     * (EC2 IMDS, ECS/EKS container credentials) direct, since a corporate proxy cannot reach them.
+     * Sends STS calls through the configured proxy while keeping credential endpoints direct,
+     * since a corporate proxy cannot reach them and must never see their tokens.
+     * See {@link #iamProxySelector(Proxy)} for the routing rule.
      */
     static OkHttpClient iamHttpClient(MinioConfig config, OkHttpClient base) {
         var proxyConf = config.getProxyConfiguration();
@@ -151,11 +152,18 @@ public class MinioClientFactory {
         }
     }
 
+    /**
+     * Every {@code http} URI goes direct: MinIO only uses plain HTTP for IMDS and container credential
+     * endpoints ({@code AWS_CONTAINER_CREDENTIALS_FULL_URI} may be a hostname such as
+     * {@code localhost.localdomain} resolving to loopback), while STS is always {@code https}.
+     * Link-local, loopback and metadata literals also go direct for any scheme. No DNS lookup is made.
+     */
     static ProxySelector iamProxySelector(Proxy proxy) {
         return new ProxySelector() {
             @Override
             public List<Proxy> select(URI uri) {
-                return List.of(isDirectHost(uri.getHost()) ? Proxy.NO_PROXY : proxy);
+                var direct = "http".equalsIgnoreCase(uri.getScheme()) || isDirectHost(uri.getHost());
+                return List.of(direct ? Proxy.NO_PROXY : proxy);
             }
 
             @Override
@@ -182,6 +190,13 @@ public class MinioClientFactory {
         }
     }
 
+    /** Returns null (MinIO default client) when no proxy is configured. */
+    static OkHttpClient iamClientOrNull(MinioConfig config) {
+        var proxyConf = config.getProxyConfiguration();
+        var useProxy = proxyConf != null && proxyConf.getType() != Proxy.Type.DIRECT;
+        return useProxy ? iamHttpClient(config, createHttpClient(config)) : null;
+    }
+
     @NotNull
     public static Provider getCredentialProvider(final MinioConfig config) {
         Provider provider;
@@ -189,13 +204,11 @@ public class MinioClientFactory {
             provider = new StaticProvider(config.getAccessKey(), config.getSecretKey(), null);
         } else {
             // Otherwise, by default configure the credential chains.
-            var proxyConf = config.getProxyConfiguration();
-            var useProxy = proxyConf != null && proxyConf.getType() != Proxy.Type.DIRECT;
             provider = new ChainedProvider(
                 new AwsEnvironmentProvider(),
                 new MinioEnvironmentProvider(),
                 new AwsConfigProvider(null, null),
-                new IamAwsProvider(null, useProxy ? iamHttpClient(config, createHttpClient(config)) : null)
+                new IamAwsProvider(null, iamClientOrNull(config))
             );
         }
         return provider;

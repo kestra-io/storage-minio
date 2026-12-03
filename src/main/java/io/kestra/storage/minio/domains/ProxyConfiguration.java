@@ -33,7 +33,8 @@ public class ProxyConfiguration {
 
     @Schema(
         title = "The username for proxy authentication.",
-        description = "Basic authentication, only used with an `HTTP` proxy and when `password` is also set."
+        description = """
+            Basic authentication, only used with an `HTTP` proxy and when `password` is also set."""
     )
     @PluginProperty(group = "connection")
     private String username;

@@ -1,5 +1,6 @@
 package io.kestra.storage.minio;
 
+import java.net.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -52,7 +53,7 @@ class MinioConfigTest {
 
     @Test
     void shouldDeserializeProxyConfiguration() {
-        HashMap<String, Object> config = new HashMap<>(DEFAULT_CONFIG);
+        var config = new HashMap<String, Object>(DEFAULT_CONFIG);
         config.put("proxyConfiguration", Map.of(
             "type", "HTTP",
             "address", "proxy.example.com",
@@ -60,9 +61,9 @@ class MinioConfigTest {
             "username", "user",
             "password", "pass"
         ));
-        MinioStorage storage = JacksonMapper.toMap(config, MinioStorage.class);
+        var storage = JacksonMapper.toMap(config, MinioStorage.class);
         var proxy = storage.getProxyConfiguration();
-        Assertions.assertEquals(java.net.Proxy.Type.HTTP, proxy.getType());
+        Assertions.assertEquals(Proxy.Type.HTTP, proxy.getType());
         Assertions.assertEquals("proxy.example.com", proxy.getAddress());
         Assertions.assertEquals(3128, proxy.getPort());
         Assertions.assertEquals("user", proxy.getUsername());
