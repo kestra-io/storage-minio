@@ -41,7 +41,7 @@ public interface MinioConfig {
     @PluginProperty(group = "advanced")
     BytesSize getPartSize();
 
-    @PluginProperty(group = "advanced")
+    @PluginProperty(group = "connection")
     ProxyConfiguration getProxyConfiguration();
 
     @PluginProperty(group = "advanced")

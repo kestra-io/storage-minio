@@ -31,5 +31,10 @@ class MinioStorageSchemaTest {
         assertThat((List<String>) schema.get("required"), containsInAnyOrder("endpoint", "bucket"));
         assertThat(properties, not(hasKey("minioClient")));
         assertThat(((Map<String, Object>) properties.get("clientPem")).get("$secret"), is(true));
+
+        var defs = (Map<String, Object>) schema.get("$defs");
+        var proxy = (Map<String, Object>) defs.get("io.kestra.storage.minio.domains.ProxyConfiguration");
+        var proxyProperties = (Map<String, Object>) proxy.get("properties");
+        assertThat(((Map<String, Object>) proxyProperties.get("password")).get("$secret"), is(true));
     }
 }

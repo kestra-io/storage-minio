@@ -43,6 +43,27 @@ A storage plugin to leverage an S3 (or Minio) bucket as kestra's internal storag
 ![Kestra orchestrator](https://kestra.io/video.gif)
 
 
+## Proxy
+
+Reach the S3 endpoint through an HTTP proxy, with optional Basic authentication, in the Kestra server configuration:
+
+```yaml
+kestra:
+  storage:
+    type: minio
+    minio:
+      endpoint: s3.example.com
+      bucket: kestra
+      proxyConfiguration:
+        type: HTTP
+        address: proxy.example.com
+        port: 3128
+        username: proxy-user
+        password: ${PROXY_PASSWORD}
+```
+
+Credentials are only applied to `HTTP` proxies and a rejected login fails immediately. When no `accessKey`/`secretKey` is set, STS credential calls also go through the proxy, while instance metadata endpoints (EC2 IMDS, ECS/EKS container credentials) stay direct.
+
 ## Documentation
 * Full documentation can be found under [kestra.io/docs](https://kestra.io/docs)
 * Documentation for developing a plugin is included in the [Plugin Developer Guide](https://kestra.io/docs/plugin-developer-guide/).
